@@ -14,8 +14,9 @@ from push import push
 from log_utils import setup_logging
 from config import (data, headers, cookies, READ_NUM, PUSH_METHOD, book, chapter,
                     WEEKLY_TARGET, DAILY_MIN, DAILY_MAX, TRIGGER_TIME,
-                    RANDOM_DELAY_MAX, IN_PROGRESS_TIMEOUT_HOURS, FORCE_RUN,
-                    BOOK_CHAPTERS)
+                    RANDOM_DELAY_MAX, IN_PROGRESS_TIMEOUT_MINUTES, FORCE_RUN,
+                    BOOK_CHAPTERS, SESSIONS_PER_DAY, SESSION_MINUTES,
+                    SESSION_GAP_MINUTES)
 
 
 # 加密盐及其它默认值
@@ -25,6 +26,7 @@ RENEW_URL = "https://weread.qq.com/web/login/renewal"
 FIX_SYNCKEY_URL = "https://weread.qq.com/web/book/chapterInfos"
 COOKIE_DATA_VARIANTS = [{"rq": "%2Fweb%2Fbook%2Fread", "ql": False},{"rq": "%2Fweb%2Fbook%2Fread", "ql": True},{"rq": "%2Fweb%2Fbook%2Fread"},]
 IN_PROGRESS_FILE = 'reading_in_progress.json'
+SESSION_STATE_FILE = 'session_state.json'
 
 
 def encode_data(data):
@@ -129,7 +131,7 @@ def another_run_active(now_bj):
     except (KeyError, ValueError, TypeError):
         return False
     age = now_bj - started
-    if age < timedelta(hours=IN_PROGRESS_TIMEOUT_HOURS):
+    if age < timedelta(minutes=IN_PROGRESS_TIMEOUT_MINUTES):
         logging.info(f"检测到正在运行的阅读任务（开始于 {marker['started_at']}），本次退出。")
         return True
     logging.warning(f"发现过期任务标记（开始于 {marker['started_at']}，已 {age}），接管本次运行。")
@@ -150,6 +152,26 @@ def clear_in_progress():
         os.remove(IN_PROGRESS_FILE)
     except FileNotFoundError:
         pass
+
+
+# ── 每日多段阅读状态辅助函数 ──
+
+def load_session_state(today_str):
+    """读取当日多段阅读进度，跨天自动重置"""
+    try:
+        with open(SESSION_STATE_FILE, 'r', encoding='utf-8') as f:
+            state = json.load(f)
+        if state.get('date') == today_str:
+            return state
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+    return {'date': today_str, 'sessions_done': 0, 'last_session_end': None}
+
+
+def save_session_state(state):
+    """写入当日多段阅读进度"""
+    with open(SESSION_STATE_FILE, 'w', encoding='utf-8') as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
 
 
 # ── 周目标模式辅助函数 ──
@@ -228,7 +250,8 @@ def git_persist():
         subprocess.run(['git', 'config', 'user.name', 'github-actions[bot]'], check=False)
         subprocess.run(['git', 'config', 'user.email', 'github-actions[bot]@users.noreply.github.com'], check=False)
         # 只添加实际存在的文件，避免 git add 因文件不存在而报错
-        for f in ('last_read.txt', 'weekly_reading.json', IN_PROGRESS_FILE):
+        for f in ('last_read.txt', 'weekly_reading.json', IN_PROGRESS_FILE,
+                  SESSION_STATE_FILE):
             if os.path.exists(f):
                 subprocess.run(['git', 'add', f], check=False)
         if not os.path.exists(IN_PROGRESS_FILE):
@@ -238,7 +261,11 @@ def git_persist():
         result = subprocess.run(['git', 'diff', '--staged', '--quiet'])
         if result.returncode != 0:
             subprocess.run(['git', 'commit', '-m', 'Update reading progress [skip ci]'], check=False)
-            subprocess.run(['git', 'push'], check=False)
+            push_result = subprocess.run(['git', 'push'], check=False)
+            if push_result.returncode != 0:
+                # 远端可能被手动提交推进：先同步再重试一次
+                subprocess.run(['git', 'pull', '--rebase', '--autostash'], check=False)
+                subprocess.run(['git', 'push'], check=False)
     except FileNotFoundError:
         logging.info("未检测到 git 环境，跳过状态持久化（本地/Docker 部署可忽略）")
 
@@ -256,8 +283,10 @@ try:
     # 0. 未到触发时间则不运行（触发时间由 TRIGGER_TIME 配置，北京时间 HH:MM）
     if not should_start_now(now_bj):
         sys.exit(0)
-    logging.info(f"配置：TRIGGER_TIME={TRIGGER_TIME}, DAILY_MIN={DAILY_MIN}, "
-                 f"DAILY_MAX={DAILY_MAX}, WEEKLY_TARGET={WEEKLY_TARGET}, READ_NUM={READ_NUM}")
+    logging.info(f"配置：TRIGGER_TIME={TRIGGER_TIME}, WEEKLY_TARGET={WEEKLY_TARGET}, "
+                 f"SESSIONS_PER_DAY={SESSIONS_PER_DAY}, SESSION_MINUTES={SESSION_MINUTES}, "
+                 f"SESSION_GAP_MINUTES={SESSION_GAP_MINUTES}, DAILY_MIN={DAILY_MIN}, "
+                 f"DAILY_MAX={DAILY_MAX}, READ_NUM={READ_NUM}")
 
     # 1. 确定今日阅读目标
     if WEEKLY_TARGET > 0:
@@ -287,26 +316,40 @@ try:
                      f"本周累计 {cumulative_before}/{WEEKLY_TARGET} 分钟")
         skip_reading = False
     else:
-        # ── 传统模式：last_read.txt 幂等 ──
-        skip_reading = False
+        # ── 每日多段阅读模式：每天约 SESSIONS_PER_DAY 次，每次约 SESSION_MINUTES 分钟 ──
+        # 今日已全部完成？
         try:
             with open('last_read.txt', 'r') as f:
                 if f.read().strip() == today_str:
-                    skip_reading = True
+                    logging.info(f"今日（{today_str}）已完成全部阅读，无需重复执行，退出。")
+                    sys.exit(0)
         except FileNotFoundError:
             pass
 
-        if skip_reading:
-            logging.info(f"今日（{today_str}）已完成阅读，无需重复执行，退出。")
+        session_state = load_session_state(today_str)
+        sessions_done = int(session_state.get('sessions_done') or 0)
+        if sessions_done >= SESSIONS_PER_DAY:
+            logging.info(f"今日已完成 {sessions_done}/{SESSIONS_PER_DAY} 次阅读，退出。")
             sys.exit(0)
 
-        if READ_NUM > 0:
-            read_num = READ_NUM
-            logging.info(f"固定模式：一共需要阅读 {read_num} 次（{read_num * 0.5:.0f} 分钟）。")
-        else:
-            target_minutes = random.randint(DAILY_MIN, DAILY_MAX)
-            read_num = target_minutes * 2
-            logging.info(f"固定模式（未设置 READ_NUM）：今日随机阅读 {target_minutes} 分钟（{read_num} 次）。")
+        # 与上一次阅读保持最小间隔，让多次阅读自然分散在全天
+        last_end = session_state.get('last_session_end')
+        if last_end:
+            try:
+                last_end_dt = datetime.fromisoformat(last_end)
+                elapsed_minutes = (now_bj - last_end_dt).total_seconds() / 60
+                if elapsed_minutes < SESSION_GAP_MINUTES:
+                    logging.info(f"距上次阅读结束仅 {elapsed_minutes:.0f} 分钟"
+                                 f"（最小间隔 {SESSION_GAP_MINUTES} 分钟），本次退出。")
+                    sys.exit(0)
+            except (TypeError, ValueError):
+                pass
+
+        # 本次阅读时长随机浮动 ±2 分钟
+        session_minutes = random.randint(max(1, SESSION_MINUTES - 2), SESSION_MINUTES + 2)
+        read_num = session_minutes * 2
+        logging.info(f"今日第 {sessions_done + 1}/{SESSIONS_PER_DAY} 次阅读："
+                     f"本次约 {session_minutes} 分钟（{read_num} 次请求）。")
 
     # 2. 并发保护：同一天只允许一个实例真正开始阅读
     if another_run_active(now_bj):
@@ -381,10 +424,11 @@ try:
             logging.warning(f"cookie 已过期，尝试刷新...（连续失败 {consecutive_failures}/10）")
             refresh_cookie()
 
-    logging.info("阅读脚本已完成。")
+    logging.info("本次阅读已完成。")
     actual_minutes = (index - 1) * 0.5
 
     # 3. 持久化状态
+    day_finished = False
     if WEEKLY_TARGET > 0:
         tracking['days'][today_date.isoformat()] = {
             'minutes': actual_minutes,
@@ -394,15 +438,27 @@ try:
         save_weekly_tracking(tracking)
         cumulative_after = sum(d['minutes'] for d in tracking['days'].values())
         logging.info(f"本周累计：{cumulative_after}/{WEEKLY_TARGET} 分钟")
+        with open('last_read.txt', 'w') as f:
+            f.write(today_str)
+        day_finished = True
+    else:
+        session_state = load_session_state(today_str)
+        session_state['sessions_done'] = int(session_state.get('sessions_done') or 0) + 1
+        session_state['last_session_end'] = datetime.now(beijing_tz).isoformat()
+        save_session_state(session_state)
+        remaining = SESSIONS_PER_DAY - session_state['sessions_done']
+        logging.info(f"今日已完成 {session_state['sessions_done']}/{SESSIONS_PER_DAY} 次阅读"
+                     f"（本次 {actual_minutes:.0f} 分钟，剩余 {max(remaining, 0)} 次）")
+        if remaining <= 0:
+            with open('last_read.txt', 'w') as f:
+                f.write(today_str)
+            day_finished = True
 
-    # 写入 last_read.txt（两种模式都需要，供后续触发幂等）
-    with open('last_read.txt', 'w') as f:
-        f.write(today_str)
     clear_in_progress()
     git_persist()
 
-    # 4. 阅读完成后立即推送
-    if PUSH_METHOD not in (None, ''):
+    # 4. 全部完成时推送（多段模式中间各次不推送，避免一天 10 条通知）
+    if day_finished and PUSH_METHOD not in (None, ''):
         logging.info("开始推送...")
         if WEEKLY_TARGET > 0:
             push_title = f"微信读书 {int(cumulative_after)}/{WEEKLY_TARGET}min"
@@ -410,21 +466,24 @@ try:
                         f"今日阅读：{actual_minutes} 分钟\n"
                         f"本周累计：{cumulative_after}/{WEEKLY_TARGET} 分钟")
         else:
-            push_title = None
-            push_msg = f"微信读书自动阅读完成。\n阅读时长：{actual_minutes} 分钟。"
+            push_title = f"微信读书今日 {session_state['sessions_done']} 次阅读完成"
+            push_msg = (f"微信读书自动阅读今日完成。\n"
+                        f"共 {session_state['sessions_done']} 次，每次约 {SESSION_MINUTES} 分钟。")
         push(push_msg, PUSH_METHOD, is_success=True, title=push_title)
+    elif not day_finished:
+        logging.info("本次阅读完成，未达到每日次数目标，不推送。")
     else:
         logging.info("未配置推送渠道，跳过推送。")
 except Exception as e:
     error_msg = f"微信读书自动阅读失败。\n错误信息：{e}"
     logging.error(error_msg)
-    # 已完成大部分时，按部分完成记录今日进度，避免重试导致阅读时长翻倍
+    # 已完成大部分时，按部分完成计数，避免重复阅读
     if read_num and completed_reads >= read_num * 0.6:
         logging.warning(f"异常前已完成 {completed_reads}/{read_num} 次"
-                        f"（{completed_reads * 0.5:.0f} 分钟），记录为今日完成，不再重试。")
+                        f"（{completed_reads * 0.5:.0f} 分钟），按本次已完成记录。")
         try:
-            today_date = get_today_beijing()
             if WEEKLY_TARGET > 0:
+                today_date = get_today_beijing()
                 tracking = load_weekly_tracking() or {
                     'week_start_monday': get_week_monday(today_date).isoformat(),
                     'target_minutes': WEEKLY_TARGET,
@@ -437,8 +496,15 @@ except Exception as e:
                     'partial': True,
                 }
                 save_weekly_tracking(tracking)
-            with open('last_read.txt', 'w') as f:
-                f.write(today_str)
+                with open('last_read.txt', 'w') as f:
+                    f.write(today_str)
+            else:
+                # 多段模式：按一次阅读计数，下次触发继续后续次数
+                session_state = load_session_state(today_str)
+                session_state['sessions_done'] = int(session_state.get('sessions_done') or 0) + 1
+                session_state['last_session_end'] = datetime.now(beijing_tz).isoformat()
+                save_session_state(session_state)
+                logging.warning(f"今日已完成 {session_state['sessions_done']}/{SESSIONS_PER_DAY} 次阅读。")
         except Exception as inner_exc:
             logging.error(f"记录部分进度失败：{inner_exc}")
     # 清除进行中标记

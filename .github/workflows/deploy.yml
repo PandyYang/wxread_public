@@ -57,6 +57,10 @@ jobs:
         WEEKLY_TARGET: ${{ vars.WEEKLY_TARGET }}
         DAILY_MIN: ${{ vars.DAILY_MIN }}
         DAILY_MAX: ${{ vars.DAILY_MAX }}
+        SESSIONS_PER_DAY: ${{ vars.SESSIONS_PER_DAY }}
+        SESSION_MINUTES: ${{ vars.SESSION_MINUTES }}
+        SESSION_GAP_MINUTES: ${{ vars.SESSION_GAP_MINUTES }}
+        IN_PROGRESS_TIMEOUT_MINUTES: ${{ vars.IN_PROGRESS_TIMEOUT_MINUTES }}
         FAVORITE_BOOKS: ${{ vars.FAVORITE_BOOKS }}
         TRIGGER_TIME: ${{ vars.TRIGGER_TIME }}
         RANDOM_DELAY_MAX: ${{ vars.RANDOM_DELAY_MAX }}
