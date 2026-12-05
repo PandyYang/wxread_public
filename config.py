@@ -7,13 +7,26 @@ import re
 默认使用本地值如果不存在从环境变量中获取值
 """
 
-# 阅读次数 默认40次/20分钟（WEEKLY_TARGET>0 时自动忽略，改用周目标动态计算）
-READ_NUM = int(os.getenv('READ_NUM') or 40)
-# 每周阅读目标（分钟），设为 0 则禁用周目标模式，使用固定 READ_NUM
+# 阅读次数（每次 30 秒 = 0.5 分钟）。
+# 默认 0 表示未设置：固定模式下按 DAILY_MIN~DAILY_MAX 随机选择当日阅读时长；
+# WEEKLY_TARGET>0 时本项被忽略，由每日随机目标决定。
+READ_NUM = int(os.getenv('READ_NUM') or 0)
+# 每周阅读目标（分钟），设为 0 则使用固定/随机日目标模式
 WEEKLY_TARGET = int(os.getenv('WEEKLY_TARGET') or 0)
-# 每日最小/最大阅读分钟数（仅周目标模式生效）
-DAILY_MIN = int(os.getenv('DAILY_MIN') or 15)
-DAILY_MAX = int(os.getenv('DAILY_MAX') or 60)
+# 每日阅读分钟数范围（默认 180~240 分钟，即每天 3~4 小时）
+DAILY_MIN = int(os.getenv('DAILY_MIN') or 180)
+DAILY_MAX = int(os.getenv('DAILY_MAX') or 240)
+if DAILY_MIN > DAILY_MAX:
+    DAILY_MIN, DAILY_MAX = DAILY_MAX, DAILY_MIN
+# 每日触发时间（北京时间 HH:MM）。定时任务需频繁唤醒（如每 30 分钟），
+# 到达该时间后才真正开始阅读，因此可自由调整开始时间。
+TRIGGER_TIME = os.getenv('TRIGGER_TIME') or '05:00'
+# 触发后随机延迟上限（分钟），避免固定时间打卡被检测
+RANDOM_DELAY_MAX = int(os.getenv('RANDOM_DELAY_MAX') or 20)
+# “进行中”标记超时小时数：超过该时长视为上次运行已中断，可被新运行接管
+IN_PROGRESS_TIMEOUT_HOURS = float(os.getenv('IN_PROGRESS_TIMEOUT_HOURS') or 6)
+# 强制运行（手动触发时跳过触发时间检查），取值 1/true/yes 生效
+FORCE_RUN = os.getenv('FORCE_RUN', '').lower() in ('1', 'true', 'yes')
 # 收藏书籍列表（逗号分隔的 book ID），为空则使用全部 12 本书
 FAVORITE_BOOKS = os.getenv('FAVORITE_BOOKS') or ''
 # 需要推送时可选，可选pushplus、wxpusher、telegram
