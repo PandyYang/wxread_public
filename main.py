@@ -14,7 +14,8 @@ from push import push
 from log_utils import setup_logging
 from config import (data, headers, cookies, READ_NUM, PUSH_METHOD, book, chapter,
                     WEEKLY_TARGET, DAILY_MIN, DAILY_MAX, TRIGGER_TIME,
-                    RANDOM_DELAY_MAX, IN_PROGRESS_TIMEOUT_HOURS, FORCE_RUN)
+                    RANDOM_DELAY_MAX, IN_PROGRESS_TIMEOUT_HOURS, FORCE_RUN,
+                    BOOK_CHAPTERS)
 
 
 # 加密盐及其它默认值
@@ -326,7 +327,17 @@ try:
     while index <= read_num:
         data.pop('s')
         data['b'] = random.choice(book)
-        data['c'] = random.choice(chapter)
+        chapters_for_book = BOOK_CHAPTERS.get(data['b'])
+        if chapters_for_book:
+            # 每本书使用自己的章节与位置信息，避免跨书错配
+            chapter_meta = random.choice(chapters_for_book)
+            data['c'] = chapter_meta['c']
+            data['ci'] = chapter_meta.get('ci', data['ci'])
+            data['co'] = chapter_meta.get('co', data['co'])
+            data['pr'] = chapter_meta.get('pr', data['pr'])
+            data['sm'] = chapter_meta.get('sm', data['sm'])
+        else:
+            data['c'] = random.choice(chapter)
         thisTime = int(time.time())
         data['ct'] = thisTime
         data['rt'] = thisTime - lastTime
