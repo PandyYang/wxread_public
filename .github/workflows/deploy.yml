@@ -2,8 +2,8 @@ name: wxread
 
 on:
   schedule:
-    # 每 30 分钟唤醒一次；实际开始时间由仓库变量 TRIGGER_TIME（北京时间 HH:MM）控制。
-    # 到达触发时间、且当天未完成任务时开始阅读（3~4 小时），其余唤醒会快速退出。
+    # 每 30 分钟唤醒一次（GitHub 实际可能只送达 1~2 次/天）。
+    # 每次有效唤醒按 config.py 中写死的参数阅读：每天最多 2 次、每次约 2 小时。
     - cron: '*/30 * * * *'
   workflow_dispatch:  # 手动触发
     inputs:
@@ -54,16 +54,12 @@ jobs:
         TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         SERVERCHAN_SPT:  ${{ secrets.SERVERCHAN_SPT }}
         READ_NUM: ${{ vars.READ_NUM }}
-        WEEKLY_TARGET: ${{ vars.WEEKLY_TARGET }}
         DAILY_MIN: ${{ vars.DAILY_MIN }}
         DAILY_MAX: ${{ vars.DAILY_MAX }}
-        SESSIONS_PER_DAY: ${{ vars.SESSIONS_PER_DAY }}
-        SESSION_MINUTES: ${{ vars.SESSION_MINUTES }}
-        SESSION_GAP_MINUTES: ${{ vars.SESSION_GAP_MINUTES }}
-        IN_PROGRESS_TIMEOUT_MINUTES: ${{ vars.IN_PROGRESS_TIMEOUT_MINUTES }}
         FAVORITE_BOOKS: ${{ vars.FAVORITE_BOOKS }}
-        TRIGGER_TIME: ${{ vars.TRIGGER_TIME }}
-        RANDOM_DELAY_MAX: ${{ vars.RANDOM_DELAY_MAX }}
+        # 阅读调度参数（WEEKLY_TARGET/SESSIONS_PER_DAY/SESSION_MINUTES/
+        # SESSION_GAP_MINUTES/IN_PROGRESS_TIMEOUT_MINUTES/TRIGGER_TIME/
+        # RANDOM_DELAY_MAX）已写死在 config.py，不再通过仓库变量配置
         FORCE_RUN: ${{ inputs.force }}
       run: |
         python main.py

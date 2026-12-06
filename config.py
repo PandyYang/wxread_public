@@ -11,27 +11,26 @@ import re
 # 默认 0 表示未设置：固定模式下按 DAILY_MIN~DAILY_MAX 随机选择当日阅读时长；
 # WEEKLY_TARGET>0 时本项被忽略，由每日随机目标决定。
 READ_NUM = int(os.getenv('READ_NUM') or 0)
-# 每周阅读目标（分钟），设为 0 则使用"每日多段阅读"模式
-WEEKLY_TARGET = int(os.getenv('WEEKLY_TARGET') or 0)
+# 每周阅读目标（分钟）。写死为 0：使用"每日多段阅读"模式
+WEEKLY_TARGET = 0
 # 每日阅读分钟数范围（仅周目标模式使用）
 DAILY_MIN = int(os.getenv('DAILY_MIN') or 180)
 DAILY_MAX = int(os.getenv('DAILY_MAX') or 240)
 if DAILY_MIN > DAILY_MAX:
     DAILY_MIN, DAILY_MAX = DAILY_MAX, DAILY_MIN
-# ── 每日多段阅读模式（WEEKLY_TARGET=0 时生效）──
-# 每天阅读次数（约）
-SESSIONS_PER_DAY = int(os.getenv('SESSIONS_PER_DAY') or 10)
+# ── 每日多段阅读模式（2026-12-06 写死，不再读取 GitHub 仓库变量）──
+# 每天阅读次数：按 GitHub 实际每天约唤醒 1~2 次设计
+SESSIONS_PER_DAY = 2
 # 每次阅读分钟数（约，实际会 ±2 分钟浮动）
-SESSION_MINUTES = int(os.getenv('SESSION_MINUTES') or 20)
+SESSION_MINUTES = 120
 # 两次阅读之间的最小间隔（分钟，从上一次阅读结束算起）
-SESSION_GAP_MINUTES = int(os.getenv('SESSION_GAP_MINUTES') or 30)
-# 每日触发时间（北京时间 HH:MM）。定时任务需频繁唤醒（如每 30 分钟），
-# 到达该时间后才真正开始阅读，因此可自由调整开始时间。
-TRIGGER_TIME = os.getenv('TRIGGER_TIME') or '05:00'
+SESSION_GAP_MINUTES = 0
+# 每日触发时间（北京时间 HH:MM）：00:00 表示任何时间的唤醒都可开始阅读
+TRIGGER_TIME = '00:00'
 # 触发后随机延迟上限（分钟），避免固定时间打卡被检测
-RANDOM_DELAY_MAX = int(os.getenv('RANDOM_DELAY_MAX') or 20)
+RANDOM_DELAY_MAX = 20
 # “进行中”标记超时分钟数：超过该时长视为上次运行已中断，可被新运行接管
-IN_PROGRESS_TIMEOUT_MINUTES = int(os.getenv('IN_PROGRESS_TIMEOUT_MINUTES') or 60)
+IN_PROGRESS_TIMEOUT_MINUTES = 60
 # 强制运行（手动触发时跳过触发时间检查），取值 1/true/yes 生效
 FORCE_RUN = os.getenv('FORCE_RUN', '').lower() in ('1', 'true', 'yes')
 # 收藏书籍列表（逗号分隔的 book ID），为空则使用全部 12 本书
